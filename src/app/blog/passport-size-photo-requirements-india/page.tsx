@@ -65,7 +65,7 @@ export default function Post() {
               <td className="border border-[var(--border)] p-2">2.5 × 3.5 cm</td>
               <td className="border border-[var(--border)] p-2">25 × 35 mm</td>
               <td className="border border-[var(--border)] p-2">295 × 413</td>
-              <td className="border border-[var(--border)] p-2">Smaller “mini” or postal size photos</td>
+              <td className="border border-[var(--border)] p-2">Mini or postal photos; NSDL PAN card photo (portrait)</td>
             </tr>
             <tr>
               <td className="border border-[var(--border)] p-2">2 × 2 inch</td>

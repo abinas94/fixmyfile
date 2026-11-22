@@ -291,7 +291,7 @@ export const toolContentData: Record<string, {
       "No watermark, no sign-up",
     ],
     faqs: [
-      { q: "What is the standard Indian passport photo size?", a: "3.5 × 4.5 cm (35mm × 45mm), which this tool creates at 300 DPI. It is also accepted for most Indian visa, Aadhaar, and ID applications." },
+      { q: "What is the standard Indian passport photo size?", a: "3.5 × 4.5 cm (35mm × 45mm), which this tool creates at 300 DPI. Many Indian visa and ID applications use a similar size, but always check the size your form asks for." },
       { q: "Does it make 3 × 4 cm exam photos?", a: "Yes. Many government and competitive exam forms ask for a 3 × 4 cm photo, so that size is built in alongside the standard passport size." },
       { q: "How do I print it at the correct size?", a: "Download the sheet and print at 100% or 'actual size' — do not use 'fit to page', which would scale the photos and make them the wrong dimensions." },
       { q: "Is my photo uploaded anywhere?", a: "No. Cropping and layout happen entirely in your browser, so your photo never leaves your device." },

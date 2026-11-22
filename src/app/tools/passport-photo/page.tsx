@@ -14,10 +14,9 @@ type PhotoSize = { name: string; w: number; h: number; dpi: number };
 const sizes: PhotoSize[] = [
   { name: "Passport (3.5 × 4.5 cm)", w: 413, h: 531, dpi: 300 },
   { name: "Exam Photo (3 × 4 cm)", w: 354, h: 472, dpi: 300 },
-  { name: "Mini / Postal (2.5 × 3.5 cm)", w: 295, h: 413, dpi: 300 },
+  { name: "Mini / Postal / PAN Card (2.5 × 3.5 cm)", w: 295, h: 413, dpi: 300 },
   { name: "Indian Visa (2 × 2 inch)", w: 600, h: 600, dpi: 300 },
-  { name: "Aadhaar Card (3.5 × 4.5 cm)", w: 413, h: 531, dpi: 300 },
-  { name: "PAN Card (2.5 × 2.5 cm)", w: 295, h: 295, dpi: 300 },
+  { name: "ID Card / Aadhaar-style (3.5 × 4.5 cm)", w: 413, h: 531, dpi: 300 },
   { name: "Stamp Size (2 × 2.5 cm)", w: 236, h: 295, dpi: 300 },
   { name: "US Visa (2 × 2 inch)", w: 600, h: 600, dpi: 300 },
 ];
