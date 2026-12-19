@@ -5,6 +5,41 @@ import { ArrowRight, FileText } from "lucide-react";
 
 const posts = [
   {
+    slug: "scan-documents-with-phone-free",
+    title: "How to Scan Documents with Your Phone for Free (Clean, Flat, Under 1 MB)",
+    description: "Lighting, framing and flattening tips, then turn phone photos into one small PDF for uploads and email.",
+    date: "October 21, 2026",
+    readTime: "7 min read",
+  },
+  {
+    slug: "pdf-to-word-for-resume",
+    title: "How to Convert a PDF Resume to Word Without Breaking the Layout",
+    description: "Check the PDF, convert it, then fix columns, bullets, dates and fonts so the Word resume looks right.",
+    date: "October 21, 2026",
+    readTime: "7 min read",
+  },
+  {
+    slug: "remove-background-for-passport-or-profile-photo",
+    title: "How to Remove the Background from a Photo for a Passport, ID or Profile Picture",
+    description: "Shoot for clean edges, remove the background in your browser, and place the subject on white.",
+    date: "October 21, 2026",
+    readTime: "7 min read",
+  },
+  {
+    slug: "merge-images-into-one-picture",
+    title: "How to Merge Several Images into One Picture (Side by Side, Stacked or Grid)",
+    description: "Choose a layout, set spacing and background, and export PNG or JPG for sharing or printing.",
+    date: "October 21, 2026",
+    readTime: "6 min read",
+  },
+  {
+    slug: "resize-image-to-exact-pixels-for-websites",
+    title: "How to Resize an Image to Exact Pixels for Websites, Social Media and Forms",
+    description: "Pixels and file size are different. Keep proportions, resize down, and compress only when a KB limit applies.",
+    date: "October 21, 2026",
+    readTime: "7 min read",
+  },
+  {
     slug: "resize-photo-to-20kb-50kb-100kb",
     title: "How to Resize a Photo to 20KB, 50KB or 100KB for Online Form Upload",
     description: "Why portals ask for tiny files, what decides file size, and a step-by-step method to hit an exact KB limit without a blurry photo.",
