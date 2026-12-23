@@ -138,6 +138,7 @@ function PageView({
   placement,
   sig,
   onMove,
+  onDropFile,
 }: {
   doc: PDFDocumentProxy;
   info: PageInfo;
@@ -147,6 +148,7 @@ function PageView({
   placement: Placement | undefined;
   sig: Signature | null;
   onMove: (p: Placement) => void;
+  onDropFile: (file: File, fx: number, fy: number) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -155,6 +157,30 @@ function PageView({
   const sigAspect = sig ? sig.aspect : 1;
   const fhOf = (fw: number) => (fw * sigAspect) / pageAspect;
   const [drag, setDrag] = useState<{ mode: "move" | "resize"; sx: number; sy: number; start: Placement; rw: number; rh: number } | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+
+  const hasFiles = (e: React.DragEvent) => Array.from(e.dataTransfer.types).includes("Files");
+
+  const handleDragOver = (e: React.DragEvent) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    setDragOver(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false);
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    setDragOver(false);
+    const f = e.dataTransfer.files[0];
+    const r = wrapRef.current?.getBoundingClientRect();
+    if (!f || !r) return;
+    onDropFile(f, clamp((e.clientX - r.left) / r.width, 0, 1), clamp((e.clientY - r.top) / r.height, 0, 1));
+  };
 
   // Render the page at screen size times device pixel ratio, so text stays sharp like a scan.
   useEffect(() => {
@@ -224,13 +250,21 @@ function PageView({
     <div
       ref={wrapRef}
       onPointerDown={onSelect}
-      className={`relative mx-auto mb-6 bg-white shadow-md rounded ${selected ? "ring-2 ring-blue-500" : ""}`}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+      className={`relative mx-auto mb-6 bg-white shadow-md rounded ${dragOver ? "ring-4 ring-green-500" : selected ? "ring-2 ring-blue-500" : ""}`}
       style={{ width, height }}
     >
       <canvas ref={canvasRef} className="block" style={{ width, height }} />
       <span className="absolute top-2 left-2 text-[11px] px-1.5 py-0.5 rounded bg-black/60 text-white pointer-events-none">
         Page {info.index + 1}
       </span>
+      {dragOver && (
+        <div className="absolute inset-0 flex items-center justify-center bg-green-500/15 pointer-events-none">
+          <span className="px-3 py-1.5 rounded-lg bg-green-600 text-white text-sm font-medium">Drop signature here</span>
+        </div>
+      )}
 
       {placement && sig && (
         <div
@@ -290,6 +324,9 @@ export default function SignPDF() {
   const isDrawing = useRef(false);
   const lastPt = useRef<{ x: number; y: number } | null>(null);
   const uploadRef = useRef<HTMLInputElement>(null);
+  // Where a dropped file should be placed once its processed signature is ready.
+  const pendingDrop = useRef<{ page: number; fx: number; fy: number } | null>(null);
+  const pagesRef = useRef<PageInfo[]>([]);
 
   const [status, setStatus] = useState("");
   const [isProcessing, setIsProcessing] = useState(false);
@@ -305,6 +342,11 @@ export default function SignPDF() {
     ro.observe(el);
     return () => ro.disconnect();
   }, [files.length]);
+
+  // Keep a ref of page sizes for the async placement after a drop.
+  useEffect(() => {
+    pagesRef.current = pages;
+  }, [pages]);
 
   // Open the PDF for preview whenever a new file is chosen.
   const file = files[0];
@@ -360,9 +402,28 @@ export default function SignPDF() {
         if (!cancelled) {
           setSig(s);
           setStatus("");
+          // If the image was dropped on a page, centre the signature on the drop point.
+          const drop = pendingDrop.current;
+          if (drop) {
+            pendingDrop.current = null;
+            const info = pagesRef.current[drop.page];
+            if (info) {
+              const fw = 0.28;
+              const fh = (fw * s.aspect) / (info.dh / info.dw);
+              setPlacements((prev) => ({
+                ...prev,
+                [drop.page]: {
+                  fx: clamp(drop.fx - fw / 2, 0, 1 - fw),
+                  fy: clamp(drop.fy - fh / 2, 0, Math.max(0, 1 - fh)),
+                  fw,
+                },
+              }));
+            }
+          }
         }
       } catch (e) {
         if (!cancelled) {
+          pendingDrop.current = null;
           setSig(null);
           setStatus(e instanceof Error ? e.message : "Could not use this image.");
         }
@@ -459,6 +520,19 @@ export default function SignPDF() {
   };
 
   const nudge = (delta: number) => setRotation((r) => normalizeAngle(r + delta));
+
+  // A signature image dropped straight onto a PDF page: load it and place it at the drop point.
+  const handleDropOnPage = (pageIndex: number, f: File, fx: number, fy: number) => {
+    if (!f.type.startsWith("image/")) {
+      setStatus("Please drop an image file (PNG, JPG or WebP), not a " + (f.type || "this type of file") + ".");
+      return;
+    }
+    pendingDrop.current = { page: pageIndex, fx, fy };
+    setSignMode("upload");
+    setRotation(0);
+    setCurrent(pageIndex);
+    setSourceBlob(f);
+  };
 
   const hasPlacement = (i: number) => placements[i] !== undefined;
 
@@ -610,7 +684,7 @@ export default function SignPDF() {
                   <span className="text-sm font-semibold">
                     {sourceBlob ? "Choose a different image" : "Click to upload your signature"}
                   </span>
-                  <span className="text-xs text-[var(--muted-foreground)]">or drag and drop a PNG, JPG or WebP here</span>
+                  <span className="text-xs text-[var(--muted-foreground)]">or drag and drop a PNG, JPG or WebP here, or straight onto a PDF page</span>
                 </div>
                 <p className="text-xs text-[var(--muted-foreground)]">
                   Tip: a photo of your signature on plain paper works well. Background removal cleans it up.
@@ -779,6 +853,7 @@ export default function SignPDF() {
                     placement={placements[info.index]}
                     sig={sig}
                     onMove={setPlacementFor(info.index)}
+                    onDropFile={(f, fx, fy) => handleDropOnPage(info.index, f, fx, fy)}
                   />
                 ))}
             </div>
