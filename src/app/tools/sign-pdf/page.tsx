@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { PenTool, Eraser, Upload, Type, Trash2 } from "lucide-react";
+import { PenTool, Eraser, Upload, Type, Trash2, RotateCcw, RotateCw } from "lucide-react";
 import Link from "next/link";
 import { PDFDocument, degrees } from "pdf-lib";
 import type { PDFDocumentProxy } from "pdfjs-dist";
@@ -15,8 +15,13 @@ type SignMode = "draw" | "upload" | "type";
 type Placement = { fx: number; fy: number; fw: number };
 type PageInfo = { index: number; dw: number; dh: number };
 type Signature = { dataUrl: string; bytes: Uint8Array; aspect: number };
+type SigOptions = { makeTransparent: boolean; threshold: number; rotation: number };
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+const normalizeAngle = (d: number) => ((((d + 180) % 360) + 360) % 360) - 180;
+
+// Strength 0-100 maps to a brightness cut-off. Higher strength removes more of the light background.
+const strengthToThreshold = (strength: number) => 245 - strength * 0.9;
 
 // Convert a point from the displayed page (top-left origin) to PDF user space (bottom-left origin),
 // for a page that has a /Rotate of 0, 90, 180 or 270 degrees.
@@ -44,30 +49,45 @@ function triggerDownload(bytes: Uint8Array, name: string) {
   }, 60000);
 }
 
-// Turn any image (PNG, JPG, WebP, etc.) into a PNG. Optionally makes white paper transparent
-// and trims empty margins, so the signature can be placed without a white box around it.
-async function preparePng(source: Blob, makeTransparent: boolean): Promise<Signature> {
+// Turn any image into a PNG signature. Steps: downscale, rotate, optionally remove the light background,
+// then trim empty margins so the signature places tightly.
+async function preparePng(source: Blob, opts: SigOptions): Promise<Signature> {
   const bitmap = await createImageBitmap(source);
-  const full = document.createElement("canvas");
-  full.width = bitmap.width;
-  full.height = bitmap.height;
-  const fctx = full.getContext("2d", { willReadFrequently: true })!;
-  fctx.drawImage(bitmap, 0, 0);
+  // Signatures do not need more than about 1200 px, and smaller images process much faster.
+  const scale = Math.min(1, 1200 / Math.max(bitmap.width, bitmap.height));
+  const sw = Math.max(1, Math.round(bitmap.width * scale));
+  const sh = Math.max(1, Math.round(bitmap.height * scale));
+
+  const rad = (opts.rotation * Math.PI) / 180;
+  const cos = Math.abs(Math.cos(rad));
+  const sin = Math.abs(Math.sin(rad));
+  const rw = Math.max(1, Math.round(sw * cos + sh * sin));
+  const rh = Math.max(1, Math.round(sw * sin + sh * cos));
+
+  const rotated = document.createElement("canvas");
+  rotated.width = rw;
+  rotated.height = rh;
+  const rctx = rotated.getContext("2d", { willReadFrequently: true })!;
+  rctx.translate(rw / 2, rh / 2);
+  rctx.rotate(rad);
+  rctx.drawImage(bitmap, -sw / 2, -sh / 2, sw, sh);
   bitmap.close();
 
-  const img = fctx.getImageData(0, 0, full.width, full.height);
+  const img = rctx.getImageData(0, 0, rw, rh);
   const d = img.data;
-  let minX = full.width, minY = full.height, maxX = -1, maxY = -1;
+  const t = opts.threshold;
+  let minX = rw, minY = rh, maxX = -1, maxY = -1;
 
-  for (let y = 0; y < full.height; y++) {
-    for (let x = 0; x < full.width; x++) {
-      const i = (y * full.width + x) * 4;
-      if (makeTransparent) {
+  for (let y = 0; y < rh; y++) {
+    for (let x = 0; x < rw; x++) {
+      const i = (y * rw + x) * 4;
+      if (opts.makeTransparent) {
         const r = d[i], g = d[i + 1], b = d[i + 2];
         const lum = (r + g + b) / 3;
         const sat = Math.max(r, g, b) - Math.min(r, g, b);
+        // Only neutral (paper-like) pixels are removed, so coloured ink such as blue pen survives.
         if (sat < 60) {
-          const a = lum >= 215 ? 0 : lum <= 170 ? 255 : Math.round((255 * (215 - lum)) / 45);
+          const a = lum >= t ? 0 : lum <= t - 45 ? 255 : Math.round((255 * (t - lum)) / 45);
           d[i + 3] = Math.min(d[i + 3], a);
         }
       }
@@ -81,22 +101,22 @@ async function preparePng(source: Blob, makeTransparent: boolean): Promise<Signa
   }
 
   if (maxX < 0) {
-    throw new Error("No signature ink was found in this image. Try a clearer photo, or a darker pen.");
+    throw new Error("No signature ink was found. Try a darker pen, a clearer photo, or a lower background removal strength.");
   }
 
   const pad = 4;
   minX = Math.max(0, minX - pad);
   minY = Math.max(0, minY - pad);
-  maxX = Math.min(full.width - 1, maxX + pad);
-  maxY = Math.min(full.height - 1, maxY + pad);
+  maxX = Math.min(rw - 1, maxX + pad);
+  maxY = Math.min(rh - 1, maxY + pad);
   const w = maxX - minX + 1;
   const h = maxY - minY + 1;
 
-  fctx.putImageData(img, 0, 0);
+  rctx.putImageData(img, 0, 0);
   const out = document.createElement("canvas");
   out.width = w;
   out.height = h;
-  out.getContext("2d")!.drawImage(full, minX, minY, w, h, 0, 0, w, h);
+  out.getContext("2d")!.drawImage(rotated, minX, minY, w, h, 0, 0, w, h);
 
   const blob = await new Promise<Blob>((resolve, reject) =>
     out.toBlob((b) => (b ? resolve(b) : reject(new Error("Could not prepare the signature image."))), "image/png")
@@ -241,6 +261,13 @@ function PageView({
   );
 }
 
+const checkerboard = {
+  backgroundImage:
+    "linear-gradient(45deg,#e5e7eb 25%,transparent 25%),linear-gradient(-45deg,#e5e7eb 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#e5e7eb 75%),linear-gradient(-45deg,transparent 75%,#e5e7eb 75%)",
+  backgroundSize: "16px 16px",
+  backgroundPosition: "0 0,0 8px,8px -8px,-8px 0px",
+};
+
 export default function SignPDF() {
   const [files, setFiles] = useState<File[]>([]);
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
@@ -250,10 +277,13 @@ export default function SignPDF() {
   const [previewWidth, setPreviewWidth] = useState(600);
   const previewRef = useRef<HTMLDivElement>(null);
 
+  // Signature source and options. The processed signature is recomputed whenever any of these change.
   const [signMode, setSignMode] = useState<SignMode>("upload");
+  const [sourceBlob, setSourceBlob] = useState<Blob | null>(null);
   const [sig, setSig] = useState<Signature | null>(null);
-  const [makeTransparent, setMakeTransparent] = useState(true);
-  const rawUpload = useRef<Blob | null>(null);
+  const [bgRemove, setBgRemove] = useState(true);
+  const [strength, setStrength] = useState(35);
+  const [rotation, setRotation] = useState(0);
   const [typedName, setTypedName] = useState("");
   const [hasDrawn, setHasDrawn] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -315,17 +345,32 @@ export default function SignPDF() {
     };
   }, [file]);
 
-  const applySource = async (blob: Blob, transparent: boolean) => {
-    try {
-      setStatus("Preparing signature…");
-      const s = await preparePng(blob, transparent);
-      setSig(s);
-      setStatus("");
-    } catch (e) {
-      setSig(null);
-      setStatus(e instanceof Error ? e.message : "Could not use this image.");
-    }
-  };
+  // Rebuild the signature whenever its source or any option changes.
+  useEffect(() => {
+    if (!sourceBlob) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const s = await preparePng(sourceBlob, {
+          makeTransparent: bgRemove,
+          threshold: strengthToThreshold(strength),
+          rotation,
+        });
+        if (!cancelled) {
+          setSig(s);
+          setStatus("");
+        }
+      } catch (e) {
+        if (!cancelled) {
+          setSig(null);
+          setStatus(e instanceof Error ? e.message : "Could not use this image.");
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [sourceBlob, bgRemove, strength, rotation]);
 
   // Draw mode: canvas keeps a transparent background, so the signature has no white box.
   const pointFromEvent = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -359,19 +404,21 @@ export default function SignPDF() {
     isDrawing.current = false;
     lastPt.current = null;
     canvasRef.current?.toBlob((b) => {
-      if (b) applySource(b, false);
+      if (b) setSourceBlob(b);
     }, "image/png");
   };
   const clearDrawing = () => {
     const c = canvasRef.current;
     if (c) c.getContext("2d")!.clearRect(0, 0, c.width, c.height);
     setHasDrawn(false);
+    setSourceBlob(null);
     setSig(null);
   };
 
   const onTypedChange = (value: string) => {
     setTypedName(value);
     if (!value.trim()) {
+      setSourceBlob(null);
       setSig(null);
       return;
     }
@@ -384,21 +431,25 @@ export default function SignPDF() {
     ctx.textBaseline = "middle";
     ctx.fillText(value, 24, 110);
     c.toBlob((b) => {
-      if (b) applySource(b, false);
+      if (b) setSourceBlob(b);
     }, "image/png");
   };
 
   const onUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     if (!f) return;
-    rawUpload.current = f;
-    applySource(f, makeTransparent);
+    setSourceBlob(f);
   };
 
-  const toggleTransparent = (on: boolean) => {
-    setMakeTransparent(on);
-    if (signMode === "upload" && rawUpload.current) applySource(rawUpload.current, on);
+  const switchMode = (m: SignMode) => {
+    setSignMode(m);
+    setSourceBlob(null);
+    setSig(null);
+    setStatus("");
+    setRotation(0);
   };
+
+  const nudge = (delta: number) => setRotation((r) => normalizeAngle(r + delta));
 
   const hasPlacement = (i: number) => placements[i] !== undefined;
 
@@ -520,10 +571,7 @@ export default function SignPDF() {
                 ] as const).map((m) => (
                   <button
                     key={m.id}
-                    onClick={() => {
-                      setSignMode(m.id);
-                      setSig(null);
-                    }}
+                    onClick={() => switchMode(m.id)}
                     className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm font-medium ${signMode === m.id ? "bg-[var(--primary)] text-white" : "bg-[var(--muted)] text-[var(--muted-foreground)]"}`}
                   >
                     <m.icon className="w-4 h-4" /> {m.label}
@@ -533,12 +581,8 @@ export default function SignPDF() {
             </div>
 
             {signMode === "upload" && (
-              <div className="space-y-3">
+              <div className="space-y-2">
                 <input type="file" accept="image/*" onChange={onUpload} className="block w-full text-xs" />
-                <label className="flex items-start gap-2 text-xs">
-                  <input type="checkbox" checked={makeTransparent} onChange={(e) => toggleTransparent(e.target.checked)} className="mt-0.5" />
-                  <span>Remove white paper background (recommended for a photo of a signature on paper)</span>
-                </label>
                 <p className="text-xs text-[var(--muted-foreground)]">PNG, JPG, WebP and most other image formats work.</p>
               </div>
             )}
@@ -576,15 +620,70 @@ export default function SignPDF() {
                   placeholder="Your full name"
                   className="w-full px-3 py-2 rounded-xl border border-[var(--border)] bg-[var(--background)] text-sm"
                 />
-                <p className="text-xs text-[var(--muted-foreground)]">Typed names are shown in a script font. Drawing or uploading is more convincing for formal documents.</p>
+                <p className="text-xs text-[var(--muted-foreground)]">Typed names use a script font. Drawing or uploading is more convincing for formal documents.</p>
+              </div>
+            )}
+
+            {/* Options shared by every signature method */}
+            {sourceBlob && (
+              <div className="space-y-4 p-3 rounded-xl bg-[var(--muted)]">
+                <label className="flex items-center gap-2 text-sm font-medium">
+                  <input type="checkbox" checked={bgRemove} onChange={(e) => setBgRemove(e.target.checked)} className="rounded" />
+                  Remove background
+                </label>
+                {bgRemove && (
+                  <div>
+                    <div className="flex justify-between text-xs">
+                      <span>Removal strength</span>
+                      <span>{strength}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={strength}
+                      onChange={(e) => setStrength(Number(e.target.value))}
+                      className="w-full accent-[var(--primary)]"
+                    />
+                    <p className="text-[11px] text-[var(--muted-foreground)]">
+                      Raise it if grey paper shading remains. Lower it if light ink starts to disappear.
+                    </p>
+                  </div>
+                )}
+                <div>
+                  <div className="text-sm font-medium mb-2">Rotate</div>
+                  <div className="flex gap-2">
+                    <button onClick={() => nudge(-90)} className="flex-1 flex items-center justify-center gap-1 px-2 py-2 rounded-lg text-xs bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)]">
+                      <RotateCcw className="w-3.5 h-3.5" /> Left 90°
+                    </button>
+                    <button onClick={() => nudge(90)} className="flex-1 flex items-center justify-center gap-1 px-2 py-2 rounded-lg text-xs bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)]">
+                      <RotateCw className="w-3.5 h-3.5" /> Right 90°
+                    </button>
+                    <button onClick={() => setRotation(0)} className="px-3 py-2 rounded-lg text-xs bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)]">
+                      Reset
+                    </button>
+                  </div>
+                  <div className="flex justify-between text-xs mt-3">
+                    <span>Fine rotation</span>
+                    <span>{rotation}°</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-180}
+                    max={180}
+                    value={rotation}
+                    onChange={(e) => setRotation(Number(e.target.value))}
+                    className="w-full accent-[var(--primary)]"
+                  />
+                </div>
               </div>
             )}
 
             {status && <p className="text-xs text-amber-600">{status}</p>}
             {sig && (
-              <div className="p-3 rounded-xl border border-[var(--border)] bg-white">
+              <div className="p-3 rounded-xl border border-[var(--border)]" style={checkerboard}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={sig.dataUrl} alt="Signature preview" className="max-h-16 object-contain mx-auto" />
+                <img src={sig.dataUrl} alt="Signature preview" className="max-h-20 object-contain mx-auto" />
               </div>
             )}
 
@@ -610,7 +709,7 @@ export default function SignPDF() {
                   )}
                   <button
                     onClick={copyToAllPages}
-                    disabled={!sig || !hasPlacement(current) && Object.keys(placements).length === 0}
+                    disabled={!sig || (!hasPlacement(current) && Object.keys(placements).length === 0)}
                     className="w-full px-3 py-2 rounded-xl text-xs bg-[var(--muted)] disabled:opacity-40"
                   >
                     Same position on all pages
