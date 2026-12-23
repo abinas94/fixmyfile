@@ -101,6 +101,10 @@ export default function Footer() {
           <a href="https://launchkiwi.com/p/fixmyfile" target="_blank" rel="noopener noreferrer" title="Featured on LaunchKiwi">
             <img src="https://launchkiwi.com/badge-light.svg" alt="Featured on LaunchKiwi" width="198" height="62" className="h-9 w-auto" />
           </a>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <a href="https://saascity.io" target="_blank" rel="noopener" title="Featured on SaaSCity">
+            <img src="https://saascity.io/badges/featured-dark.svg" alt="Featured on SaaSCity" width="150" height="54" className="h-9 w-auto" />
+          </a>
         </div>
       </div>
     </footer>
