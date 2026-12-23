@@ -289,6 +289,7 @@ export default function SignPDF() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const isDrawing = useRef(false);
   const lastPt = useRef<{ x: number; y: number } | null>(null);
+  const uploadRef = useRef<HTMLInputElement>(null);
 
   const [status, setStatus] = useState("");
   const [isProcessing, setIsProcessing] = useState(false);
@@ -435,10 +436,18 @@ export default function SignPDF() {
     }, "image/png");
   };
 
-  const onUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
+  const pickFile = (f: File | undefined) => {
     if (!f) return;
+    if (!f.type.startsWith("image/")) {
+      setStatus("Please choose an image file (PNG, JPG or WebP).");
+      return;
+    }
     setSourceBlob(f);
+  };
+
+  const onUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    pickFile(e.target.files?.[0]);
+    e.target.value = "";
   };
 
   const switchMode = (m: SignMode) => {
@@ -582,8 +591,30 @@ export default function SignPDF() {
 
             {signMode === "upload" && (
               <div className="space-y-2">
-                <input type="file" accept="image/*" onChange={onUpload} className="block w-full text-xs" />
-                <p className="text-xs text-[var(--muted-foreground)]">PNG, JPG, WebP and most other image formats work.</p>
+                <input ref={uploadRef} type="file" accept="image/*" onChange={onUpload} className="hidden" />
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => uploadRef.current?.click()}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") uploadRef.current?.click();
+                  }}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    pickFile(e.dataTransfer.files[0]);
+                  }}
+                  className="flex flex-col items-center justify-center gap-2 p-6 rounded-xl border-2 border-dashed border-[var(--primary)] bg-[var(--background)] hover:bg-[var(--accent)] cursor-pointer text-center transition-colors"
+                >
+                  <Upload className="w-8 h-8 text-[var(--primary)]" />
+                  <span className="text-sm font-semibold">
+                    {sourceBlob ? "Choose a different image" : "Click to upload your signature"}
+                  </span>
+                  <span className="text-xs text-[var(--muted-foreground)]">or drag and drop a PNG, JPG or WebP here</span>
+                </div>
+                <p className="text-xs text-[var(--muted-foreground)]">
+                  Tip: a photo of your signature on plain paper works well. Background removal cleans it up.
+                </p>
               </div>
             )}
 
