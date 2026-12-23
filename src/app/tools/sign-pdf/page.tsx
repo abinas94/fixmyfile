@@ -295,6 +295,22 @@ function PageView({
   );
 }
 
+// Parse a page list such as "1, 3, 5-7" into zero-based page indexes.
+function parsePages(text: string, total: number): { ok: true; list: number[] } | { ok: false; error: string } {
+  const parts = text.split(/[,\s]+/).filter(Boolean);
+  if (!parts.length) return { ok: false, error: "Enter page numbers, for example 1, 3, 5-7." };
+  const set = new Set<number>();
+  for (const part of parts) {
+    const m = /^(\d+)(?:-(\d+))?$/.exec(part);
+    if (!m) return { ok: false, error: "\"" + part + "\" is not a valid page or range." };
+    const a = Number(m[1]);
+    const b = m[2] ? Number(m[2]) : a;
+    if (a < 1 || b < a || b > total) return { ok: false, error: "\"" + part + "\" is outside pages 1 to " + total + "." };
+    for (let i = a; i <= b; i++) set.add(i - 1);
+  }
+  return { ok: true, list: Array.from(set).sort((x, y) => x - y) };
+}
+
 const checkerboard = {
   backgroundImage:
     "linear-gradient(45deg,#e5e7eb 25%,transparent 25%),linear-gradient(-45deg,#e5e7eb 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#e5e7eb 75%),linear-gradient(-45deg,transparent 75%,#e5e7eb 75%)",
@@ -328,6 +344,8 @@ export default function SignPDF() {
   const pendingDrop = useRef<{ page: number; fx: number; fy: number } | null>(null);
   const pagesRef = useRef<PageInfo[]>([]);
 
+  const [pageInput, setPageInput] = useState("");
+  const [pageMsg, setPageMsg] = useState("");
   const [status, setStatus] = useState("");
   const [isProcessing, setIsProcessing] = useState(false);
   const [isComplete, setIsComplete] = useState(false);
@@ -546,11 +564,39 @@ export default function SignPDF() {
       return next;
     });
   };
-  const copyToAllPages = () => {
+  // Add the signature to the given pages. It uses the current page's position if it has one, else a default.
+  // Pages that already have a signature keep their own position.
+  const addToPages = (indices: number[]) => {
     const base = placements[current] ?? { fx: 0.6, fy: 0.8, fw: 0.28 };
-    const all: Record<number, Placement> = {};
-    pages.forEach((p) => (all[p.index] = { ...base }));
-    setPlacements(all);
+    const fresh = indices.filter((i) => !placements[i]);
+    if (fresh.length) {
+      setPlacements((prev) => {
+        const next = { ...prev };
+        for (const i of fresh) if (!next[i]) next[i] = { ...base };
+        return next;
+      });
+    }
+    const kept = indices.length - fresh.length;
+    setPageMsg(
+      "Added to " + fresh.length + " page" + (fresh.length === 1 ? "" : "s") +
+        (kept > 0 ? ". " + kept + " already had a signature and kept its position." : ".")
+    );
+  };
+
+  const addToCustomPages = () => {
+    const r = parsePages(pageInput, pages.length);
+    if (!r.ok) {
+      setPageMsg(r.error);
+      return;
+    }
+    addToPages(r.list);
+  };
+
+  const addToAllPages = () => addToPages(pages.map((pg) => pg.index));
+
+  const removeFromAllPages = () => {
+    setPlacements({});
+    setPageMsg("Removed from all pages.");
   };
 
   const setPlacementFor = (i: number) => (p: Placement) => {
@@ -812,15 +858,39 @@ export default function SignPDF() {
                       Add signature to page {current + 1}
                     </button>
                   )}
-                  <button
-                    onClick={copyToAllPages}
-                    disabled={!sig || (!hasPlacement(current) && Object.keys(placements).length === 0)}
-                    className="w-full px-3 py-2 rounded-xl text-xs bg-[var(--muted)] disabled:opacity-40"
-                  >
-                    Same position on all pages
-                  </button>
+                  <div className="space-y-2 pt-1">
+                    <label className="block text-xs font-medium">Add to custom pages</label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={pageInput}
+                        onChange={(e) => { setPageInput(e.target.value); setPageMsg(""); }}
+                        onKeyDown={(e) => { if (e.key === "Enter" && sig) addToCustomPages(); }}
+                        placeholder="e.g. 1, 3, 5-7"
+                        className="flex-1 min-w-0 px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-xs"
+                      />
+                      <button
+                        onClick={addToCustomPages}
+                        disabled={!sig || !pageInput.trim()}
+                        className="px-3 py-2 rounded-lg text-xs font-medium bg-[var(--primary)] text-white disabled:opacity-40"
+                      >
+                        Add
+                      </button>
+                    </div>
+                    <button
+                      onClick={addToAllPages}
+                      disabled={!sig}
+                      className="w-full px-3 py-2 rounded-xl text-xs font-medium bg-[var(--muted)] hover:border-[var(--primary)] border border-transparent disabled:opacity-40"
+                    >
+                      Add signature to all {pages.length} pages
+                    </button>
+                    {pageMsg && <p className="text-[11px] text-[var(--muted-foreground)]">{pageMsg}</p>}
+                  </div>
                   {signedPages.length > 0 && (
-                    <p className="text-xs text-[var(--muted-foreground)]">Signed on page{signedPages.length > 1 ? "s" : ""}: {signedPages.join(", ")}</p>
+                    <p className="text-xs text-[var(--muted-foreground)]">
+                      Signed on page{signedPages.length > 1 ? "s" : ""}: {signedPages.join(", ")}{" "}
+                      <button onClick={removeFromAllPages} className="underline hover:text-red-500">Remove from all</button>
+                    </p>
                   )}
                 </>
               )}
